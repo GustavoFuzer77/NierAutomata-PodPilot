@@ -13,9 +13,8 @@
 --   - the camera orbits the Pod at a fixed distance (nier.camera.set_focus + set_offset); the mouse / stick rotate it.
 -- Settings are tweaked in the Scripts tab; "Save" writes nierframework/pod_pilot.cfg (loaded at startup).
 -- Requires NierFramework. Uses: nier.pod.*, nier.camera.get/set_focus/set_offset, nier.get_player, nier.get_player_entity, Entity:call,
--- nier.on_input/on_update/on_draw_ui, nier.time, nier.data_dir, imgui.*.
+-- nier.on_input/on_update/on_draw_ui, nier.time, nier.config, imgui.*.
 
-local CONFIG_PATH = nier.data_dir() .. "/pod_pilot.cfg"
 
 local settings = {
     speed = 8.0,              -- m/s horizontal
@@ -31,8 +30,6 @@ local settings = {
     cam_distance = 4.5,       -- m from the Pod
     cam_height = 0.5,         -- m: camera raised (offset height)
 }
-local SETTING_KEYS = { "speed", "vertical_speed", "max_range", "follow_distance", "follow_interval", "invert_strafe",
-    "auto_attack", "engage_range", "attack_range", "attack_interval", "cam_distance", "cam_height" }
 
 -- Virtual-key codes (Win32).
 local KEYS = {
@@ -56,38 +53,16 @@ local next_target_scan = 0
 local next_attack, attack_release = 0, nil
 
 -- ---------------------------------------------------------------------------------------------
--- Save / load ("key=value" lines)
+-- Save / load (nier.config: nierframework/pod_pilot.cfg)
 -- ---------------------------------------------------------------------------------------------
 local function save()
-    local f, err = io.open(CONFIG_PATH, "w")
-    if not f then
+    local ok, err = nier.config.save("pod_pilot", settings)
+    if not ok then
         last_error = "save failed: " .. tostring(err)
-        return
     end
-    for _, k in ipairs(SETTING_KEYS) do
-        f:write(string.format("%s=%s\n", k, tostring(settings[k])))
-    end
-    f:close()
 end
 
-local function load()
-    local f = io.open(CONFIG_PATH, "r")
-    if not f then
-        return
-    end
-    for line in f:lines() do
-        local key, value = line:match("^%s*([%w_]+)%s*=%s*(.-)%s*$")
-        if key and settings[key] ~= nil then
-            if type(settings[key]) == "boolean" then
-                settings[key] = value == "true"
-            else
-                settings[key] = tonumber(value) or settings[key]
-            end
-        end
-    end
-    f:close()
-end
-load()
+nier.config.load("pod_pilot", settings)
 
 -- ---------------------------------------------------------------------------------------------
 -- Helpers
