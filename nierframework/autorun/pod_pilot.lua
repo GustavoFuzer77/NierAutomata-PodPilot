@@ -5,11 +5,10 @@
 --     W/A/S/D relative to the camera, R up, F down; it stays within `max_range` meters of the character;
 --   - the character runs after the Pod (Pl0000.setRunTarget) when it is farther than `follow_distance`;
 --   - hold E to make the Pod fire (nier.pod.fire); the game's own fire button keeps working too;
---   - "Ignore player input" (experimental) calls Pl0000.setInputIgnore every tick so W/A/S/D don't also move the
---     character. Turn it off if it misbehaves.
--- The camera still follows the character (camera on the Pod: TODO, needs a camera target API in NierFramework).
+--   - the player's own input is ignored by the character (Pl0000.setInputIgnore every tick), so W/A/S/D only fly the Pod;
+--   - the camera orbits the Pod (nier.camera.set_focus), mouse / stick still rotate it.
 -- Settings are tweaked in the Scripts tab; "Save" writes nierframework/pod_pilot.cfg (loaded at startup).
--- Requires NierFramework. Uses: nier.pod.*, nier.camera.get, nier.get_player, nier.get_player_entity, Entity:call,
+-- Requires NierFramework. Uses: nier.pod.*, nier.camera.get/set_focus/clear_focus, nier.get_player, nier.get_player_entity, Entity:call,
 -- nier.on_input/on_update/on_draw_ui, nier.time, nier.data_dir, imgui.*.
 
 local CONFIG_PATH = nier.data_dir() .. "/pod_pilot.cfg"
@@ -20,11 +19,9 @@ local settings = {
     max_range = 30.0,         -- m from the character (Pod is kept inside)
     follow_distance = 4.0,    -- m: the character runs to the Pod when farther than this
     follow_interval = 0.5,    -- s between run-target updates
-    ignore_input = true,      -- experimental: Pl0000.setInputIgnore while piloting
     invert_strafe = false,    -- swap A/D if they go the wrong way
 }
-local SETTING_KEYS = { "speed", "vertical_speed", "max_range", "follow_distance", "follow_interval", "ignore_input",
-    "invert_strafe" }
+local SETTING_KEYS = { "speed", "vertical_speed", "max_range", "follow_distance", "follow_interval", "invert_strafe" }
 
 -- Virtual-key codes (Win32).
 local KEYS = {
@@ -133,6 +130,7 @@ end
 local function stop_pilot()
     piloting = false
     nier.pod.clear_position()
+    nier.camera.clear_focus()
     nier.pod.fire(false)
     if following then
         call_player("Pl0000.clearRunTarget")
@@ -206,11 +204,10 @@ nier.on_update(function()
         pod_pos.x, pod_pos.y, pod_pos.z = p.x + dx * k, p.y + dy * k, p.z + dz * k
     end
     nier.pod.set_position(pod_pos.x, pod_pos.y, pod_pos.z)
+    nier.camera.set_focus(pod_pos.x, pod_pos.y, pod_pos.z)
 
-    -- Keep the player's own input from moving the character (experimental).
-    if settings.ignore_input then
-        call_player("Pl0000.setInputIgnore", 0.2)
-    end
+    -- The player's own input must not move the character while piloting.
+    call_player("Pl0000.setInputIgnore", 0.2)
 
     -- The character follows the Pod (ground position under it).
     local flat = math.sqrt(dx * dx + dz * dz)
@@ -243,8 +240,6 @@ nier.on_draw_ui(function()
     if changed then settings.max_range = v end
     changed, v = imgui.slider_float("Follow distance (m)", settings.follow_distance, 1.0, 20.0)
     if changed then settings.follow_distance = v end
-    changed, v = imgui.checkbox("Ignore player input while piloting (experimental)", settings.ignore_input)
-    if changed then settings.ignore_input = v end
     changed, v = imgui.checkbox("Invert strafe (A/D)", settings.invert_strafe)
     if changed then settings.invert_strafe = v end
     if imgui.button("Save") then

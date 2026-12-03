@@ -16,16 +16,15 @@ existing NierFramework install.
 | R / F | Pod up / down |
 | E (hold) | Pod fire |
 
-In pilot mode the character runs to the Pod when it gets farther than the follow distance. The Pod stays within the
-max range of the character.
+In pilot mode the camera orbits the Pod, your input only flies the Pod, and the character runs to the Pod when it
+gets farther than the follow distance. The Pod stays within the max range of the character.
 
 ## Settings
 
-NierFramework menu (Insert) > Scripts > **Pod Pilot**: speeds, max range, follow distance, "ignore player input"
-(experimental: keeps W/A/S/D from also moving the character), invert strafe. **Save** writes
+NierFramework menu (Insert) > Scripts > **Pod Pilot**: speeds, max range, follow distance, invert strafe. **Save** writes
 `nierframework/pod_pilot.cfg`.
 
 ## Known limitations
 
-- The camera still follows the character, not the Pod.
+- Requires a NierFramework build with `nier.camera.set_focus`.
 - The character only follows; she does not fight on her own yet.
