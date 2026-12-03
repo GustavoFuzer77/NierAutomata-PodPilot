@@ -17,12 +17,13 @@ existing NierFramework install.
 | Light attack (game binding) | Pod fire |
 | Heavy attack (game binding) | Pod program (special attack) |
 
-In pilot mode the camera orbits the Pod, your input only controls the Pod (the character ignores your keys and buttons), and the character runs to the Pod when it
+In pilot mode the camera orbits the Pod at a fixed distance (mouse / stick still rotate it), your input only controls the Pod (the character ignores your keys and buttons), and the character runs to the Pod when it
 gets farther than the follow distance. If an enemy comes within the engage range, she fights it. The Pod stays within the max range of the character.
 
 ## Settings
 
-NierFramework menu (Insert) > Scripts > **Pod Pilot**: speeds, max range, follow distance, invert strafe. **Save** writes
+NierFramework menu (Insert) > Scripts > **Pod Pilot**: speeds, max range, follow distance, invert strafe, camera
+distance / height, auto attack ranges. **Save** writes
 `nierframework/pod_pilot.cfg`.
 
 ## Known limitations

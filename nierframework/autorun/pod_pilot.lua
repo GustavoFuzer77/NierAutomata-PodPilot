@@ -10,9 +10,9 @@
 --     follows the game's own key / pad bindings);
 --   - the player's own input is ignored by the character (nier.player.block_movement + block_buttons), so W/A/S/D,
 --     Space, attacks... only control the Pod;
---   - the camera orbits the Pod (nier.camera.set_focus), mouse / stick still rotate it.
+--   - the camera orbits the Pod at a fixed distance (nier.camera.set_focus + set_offset); the mouse / stick rotate it.
 -- Settings are tweaked in the Scripts tab; "Save" writes nierframework/pod_pilot.cfg (loaded at startup).
--- Requires NierFramework. Uses: nier.pod.*, nier.camera.get/set_focus/clear_focus, nier.get_player, nier.get_player_entity, Entity:call,
+-- Requires NierFramework. Uses: nier.pod.*, nier.camera.get/set_focus/set_offset, nier.get_player, nier.get_player_entity, Entity:call,
 -- nier.on_input/on_update/on_draw_ui, nier.time, nier.data_dir, imgui.*.
 
 local CONFIG_PATH = nier.data_dir() .. "/pod_pilot.cfg"
@@ -28,9 +28,11 @@ local settings = {
     engage_range = 25.0,      -- m from the character
     attack_range = 2.5,       -- m: closer than this she attacks instead of running
     attack_interval = 0.35,   -- s between light attack presses
+    cam_distance = 4.5,       -- m from the Pod
+    cam_height = 0.5,         -- m: camera raised (offset height)
 }
 local SETTING_KEYS = { "speed", "vertical_speed", "max_range", "follow_distance", "follow_interval", "invert_strafe",
-    "auto_attack", "engage_range", "attack_range", "attack_interval" }
+    "auto_attack", "engage_range", "attack_range", "attack_interval", "cam_distance", "cam_height" }
 
 -- Virtual-key codes (Win32).
 local KEYS = {
@@ -145,6 +147,7 @@ local function stop_pilot()
     target = nil
     nier.pod.clear_position()
     nier.camera.clear_focus()
+    nier.camera.clear_offset()
     nier.player.block_buttons(false)
     nier.player.block_movement(false)
     nier.player.release_all()
@@ -298,7 +301,6 @@ nier.on_update(function()
         pod_pos.x, pod_pos.y, pod_pos.z = p.x + dx * k, p.y + dy * k, p.z + dz * k
     end
     nier.pod.set_position(pod_pos.x, pod_pos.y, pod_pos.z)
-    nier.camera.set_focus(pod_pos.x, pod_pos.y, pod_pos.z)
 
 
     drive_pod_buttons()
@@ -321,6 +323,22 @@ nier.on_update(function()
     end
 end)
 
+-- Camera: orbits the Pod (nier.camera.set_focus) at a fixed distance. The game keeps the rotation (mouse / stick); the
+-- distance it wants changes in combat, so the offset scale is recomputed every frame to cancel that out. (Placing the
+-- camera ourselves far from the character does not work: the game pulls its own camera toward the rendered one.)
+nier.on_frame(function()
+    if not piloting or not pod_pos then
+        return
+    end
+    local cam = nier.camera.get()
+    if not cam or not cam.distance or cam.distance < 0.1 then
+        return
+    end
+    local scale = math.max(0.2, math.min(4.0, settings.cam_distance / cam.distance))
+    nier.camera.set_focus(pod_pos.x, pod_pos.y, pod_pos.z)
+    nier.camera.set_offset(scale, 0.0, settings.cam_height)
+end)
+
 nier.on_draw_ui(function()
     if not imgui.collapsing_header("Pod Pilot") then
         return
@@ -341,6 +359,10 @@ nier.on_draw_ui(function()
     if changed then settings.follow_distance = v end
     changed, v = imgui.checkbox("Invert strafe (A/D)", settings.invert_strafe)
     if changed then settings.invert_strafe = v end
+    changed, v = imgui.slider_float("Camera distance (m)", settings.cam_distance, 1.5, 15.0)
+    if changed then settings.cam_distance = v end
+    changed, v = imgui.slider_float("Camera height (m)", settings.cam_height, -2.0, 4.0)
+    if changed then settings.cam_height = v end
     changed, v = imgui.checkbox("Character attacks nearby enemies", settings.auto_attack)
     if changed then settings.auto_attack = v end
     changed, v = imgui.slider_float("Engage range (m)", settings.engage_range, 3.0, 60.0)
