@@ -2,10 +2,14 @@
 --
 -- Pilot mode (toggle key, default G):
 --   - the active Pod is moved by the mod (nier.pod.set_position, applied right after the game moves it):
---     W/A/S/D relative to the camera, R up, F down; it stays within `max_range` meters of the character;
+--     W/A/S/D relative to the camera, Space up, Ctrl down; it stays within `max_range` meters of the character;
 --   - the character runs after the Pod (Pl0000.setRunTarget) when it is farther than `follow_distance`;
---   - hold E to make the Pod fire (nier.pod.fire); the game's own fire button keeps working too;
---   - the player's own input is ignored by the character (Pl0000.setInputIgnore every tick), so W/A/S/D only fly the Pod;
+--   - auto attack: an enemy within `engage_range` of the character makes her run to it and attack (virtual light
+--     attack presses); she goes back to following the Pod when no enemy is left;
+--   - your attack buttons drive the Pod: light attack = Pod fire, heavy attack = Pod program (nier.player.buttons, so it
+--     follows the game's own key / pad bindings);
+--   - the player's own input is ignored by the character (nier.player.block_movement + block_buttons), so W/A/S/D,
+--     Space, attacks... only control the Pod;
 --   - the camera orbits the Pod (nier.camera.set_focus), mouse / stick still rotate it.
 -- Settings are tweaked in the Scripts tab; "Save" writes nierframework/pod_pilot.cfg (loaded at startup).
 -- Requires NierFramework. Uses: nier.pod.*, nier.camera.get/set_focus/clear_focus, nier.get_player, nier.get_player_entity, Entity:call,
@@ -19,16 +23,20 @@ local settings = {
     max_range = 30.0,         -- m from the character (Pod is kept inside)
     follow_distance = 4.0,    -- m: the character runs to the Pod when farther than this
     follow_interval = 0.5,    -- s between run-target updates
-    invert_strafe = false,    -- swap A/D if they go the wrong way
+    invert_strafe = true,     -- swap A/D if they go the wrong way
+    auto_attack = true,       -- the character fights enemies near her
+    engage_range = 25.0,      -- m from the character
+    attack_range = 2.5,       -- m: closer than this she attacks instead of running
+    attack_interval = 0.35,   -- s between light attack presses
 }
-local SETTING_KEYS = { "speed", "vertical_speed", "max_range", "follow_distance", "follow_interval", "invert_strafe" }
+local SETTING_KEYS = { "speed", "vertical_speed", "max_range", "follow_distance", "follow_interval", "invert_strafe",
+    "auto_attack", "engage_range", "attack_range", "attack_interval" }
 
 -- Virtual-key codes (Win32).
 local KEYS = {
     toggle = 0x47, -- G
     forward = 0x57, back = 0x53, left = 0x41, right = 0x44, -- W S A D
-    up = 0x52, down = 0x46, -- R F
-    fire = 0x45, -- E
+    up = 0x20, down = 0x11, -- Space, Ctrl
 }
 local WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x100, 0x101, 0x104, 0x105
 
@@ -41,6 +49,9 @@ local next_follow = 0
 local following = false
 local status = "off"
 local last_error = nil
+local target = nil          -- Entity the character is fighting
+local next_target_scan = 0
+local next_attack, attack_release = 0, nil
 
 -- ---------------------------------------------------------------------------------------------
 -- Save / load ("key=value" lines)
@@ -123,20 +134,109 @@ local function start_pilot()
     end
     pod_pos = { x = pod.position.x, y = pod.position.y, z = pod.position.z }
     piloting = true
+    nier.player.block_buttons(true)
+    nier.player.block_movement(true)
     last_time = nil
     status = "piloting"
 end
 
 local function stop_pilot()
     piloting = false
+    target = nil
     nier.pod.clear_position()
     nier.camera.clear_focus()
-    nier.pod.fire(false)
+    nier.player.block_buttons(false)
+    nier.player.block_movement(false)
+    nier.player.release_all()
     if following then
         call_player("Pl0000.clearRunTarget")
         following = false
     end
     status = "off"
+end
+
+-- Entity position as {x, y, z}, or nil (entity gone / no transform).
+local function pos_of(e)
+    local x, y, z = e:get_position()
+    return x and { x = x, y = y, z = z } or nil
+end
+
+local function dist3(a, b)
+    local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+-- Nearest living enemy within engage_range of `pos`, or nil. Game thread (get_hp).
+local function find_target(pos)
+    local best, best_d = nil, settings.engage_range
+    for _, e in ipairs(nier.get_entities("EmBase")) do
+        local ep = pos_of(e)
+        local hp = ep and e:get_hp()
+        if hp and hp > 0 then
+            local d = dist3(ep, pos)
+            if d < best_d then
+                best, best_d = e, d
+            end
+        end
+    end
+    return best
+end
+
+-- Remaps the player's attack buttons to the Pod (the real buttons are blocked while piloting).
+local function drive_pod_buttons()
+    local fire, program = false, false
+    for _, b in ipairs(nier.player.buttons()) do
+        if b == "light" or b == "pod_fire" then fire = true end
+        if b == "heavy" or b == "pod_program" then program = true end
+    end
+    nier.player.hold("pod_fire", fire)
+    nier.player.hold("pod_program", program)
+end
+
+-- Character AI: fight the nearest enemy, else follow the Pod. Returns true while fighting.
+local function fight(now, p)
+    if not settings.auto_attack then
+        target = nil
+        return false
+    end
+    if attack_release and now >= attack_release then
+        nier.player.hold("light", false)
+        attack_release = nil
+    end
+    if now >= next_target_scan then
+        next_target_scan = now + 0.25
+        local hp = target and target:get_hp()
+        local tp = target and pos_of(target)
+        if not hp or hp <= 0 or not tp or dist3(tp, p) > settings.engage_range then
+            target = find_target(p)
+        end
+    end
+    if not target then
+        return false
+    end
+    local tp = pos_of(target)
+    if not tp then
+        target = nil
+        return false
+    end
+    local d = dist3(tp, p)
+    if d > settings.attack_range then
+        if now >= next_follow then
+            next_follow = now + 0.25
+            following = call_player("Pl0000.setRunTarget", { tp.x, tp.y, tp.z }) or following
+        end
+    else
+        if following then
+            call_player("Pl0000.clearRunTarget")
+            following = false
+        end
+        if now >= next_attack then
+            next_attack = now + settings.attack_interval
+            nier.player.hold("light", true)
+            attack_release = now + 0.1
+        end
+    end
+    return true
 end
 
 -- ---------------------------------------------------------------------------------------------
@@ -148,14 +248,8 @@ nier.on_input(function(msg, wparam)
             toggle_requested = true
         end
         down[wparam] = true
-        if piloting and wparam == KEYS.fire then
-            nier.pod.fire(true)
-        end
     elseif msg == WM_KEYUP or msg == WM_SYSKEYUP then
         down[wparam] = nil
-        if wparam == KEYS.fire then
-            nier.pod.fire(false)
-        end
     end
 end)
 
@@ -179,8 +273,8 @@ nier.on_update(function()
     local dt = last_time and math.min(now - last_time, 0.1) or 0
     last_time = now
     if nier.game.is_paused() then
-        down = {} -- key-up messages are lost while the game is paused / unfocused
-        nier.pod.fire(false)
+        down = {} -- key/button-up messages are lost while the game is paused / unfocused
+        nier.player.release_all()
         return
     end
 
@@ -206,10 +300,15 @@ nier.on_update(function()
     nier.pod.set_position(pod_pos.x, pod_pos.y, pod_pos.z)
     nier.camera.set_focus(pod_pos.x, pod_pos.y, pod_pos.z)
 
-    -- The player's own input must not move the character while piloting.
-    call_player("Pl0000.setInputIgnore", 0.2)
 
-    -- The character follows the Pod (ground position under it).
+    drive_pod_buttons()
+
+    -- The character fights nearby enemies, else follows the Pod (ground position under it).
+    if fight(now, p) then
+        status = "piloting (character fighting)"
+        return
+    end
+    status = "piloting"
     local flat = math.sqrt(dx * dx + dz * dz)
     if flat > settings.follow_distance then
         if now >= next_follow then
@@ -226,7 +325,7 @@ nier.on_draw_ui(function()
     if not imgui.collapsing_header("Pod Pilot") then
         return
     end
-    imgui.text("G = pilot on/off | W/A/S/D move | R up | F down | hold E fire")
+    imgui.text("G = pilot on/off | W/A/S/D move | Space up | Ctrl down | attack = Pod fire | heavy = Pod program")
     imgui.text("Status: " .. status .. (following and " (character following)" or ""))
     if last_error then
         imgui.text_colored("Last error: " .. last_error, 1.0, 0.5, 0.3, 1.0)
@@ -242,6 +341,17 @@ nier.on_draw_ui(function()
     if changed then settings.follow_distance = v end
     changed, v = imgui.checkbox("Invert strafe (A/D)", settings.invert_strafe)
     if changed then settings.invert_strafe = v end
+    changed, v = imgui.checkbox("Character attacks nearby enemies", settings.auto_attack)
+    if changed then settings.auto_attack = v end
+    changed, v = imgui.slider_float("Engage range (m)", settings.engage_range, 3.0, 60.0)
+    if changed then settings.engage_range = v end
+    changed, v = imgui.slider_float("Attack range (m)", settings.attack_range, 1.0, 6.0)
+    if changed then settings.attack_range = v end
+    changed, v = imgui.slider_float("Attack interval (s)", settings.attack_interval, 0.15, 1.0)
+    if changed then settings.attack_interval = v end
+    if target then
+        imgui.text("Target: " .. tostring(target:get_class()) .. " hp " .. tostring(target:get_health_field()))
+    end
     if imgui.button("Save") then
         save()
     end
