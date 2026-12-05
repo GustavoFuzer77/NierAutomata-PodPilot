@@ -1,6 +1,6 @@
 -- pod_pilot.lua: fly the Pod freely while the character follows it on her own.
 --
--- Pilot mode (toggle key, default G):
+-- Pilot mode (toggle key, default G; every key can be changed in the Scripts tab: click an action, press the new key):
 --   - the active Pod is moved by the mod (nier.pod.set_position, applied right after the game moves it):
 --     W/A/S/D relative to the camera, Space up, Ctrl down; it stays within `max_range` meters of the character;
 --   - the character runs after the Pod (Pl0000.setRunTarget) when it is farther than `follow_distance`;
@@ -31,12 +31,35 @@ local settings = {
     cam_height = 0.5,         -- m: camera raised (offset height)
 }
 
--- Virtual-key codes (Win32).
-local KEYS = {
-    toggle = 0x47, -- G
-    forward = 0x57, back = 0x53, left = 0x41, right = 0x44, -- W S A D
-    up = 0x20, down = 0x11, -- Space, Ctrl
+-- Keys (Win32 virtual-key codes), saved with the settings (keys.* in pod_pilot.cfg). Actions in UI order.
+local ACTIONS = {
+    { id = "toggle", label = "Pilot mode on/off", default = 0x47 }, -- G
+    { id = "forward", label = "Forward", default = 0x57 },         -- W
+    { id = "back", label = "Back", default = 0x53 },               -- S
+    { id = "left", label = "Left", default = 0x41 },               -- A
+    { id = "right", label = "Right", default = 0x44 },             -- D
+    { id = "up", label = "Up", default = 0x20 },                   -- Space
+    { id = "down", label = "Down", default = 0x11 },               -- Ctrl
 }
+settings.keys = {}
+for _, a in ipairs(ACTIONS) do settings.keys[a.id] = a.default end
+local KEYS = settings.keys
+
+local KEY_NAMES = {
+    [0x08] = "Backspace", [0x09] = "Tab", [0x0D] = "Enter", [0x10] = "Shift", [0x11] = "Ctrl", [0x12] = "Alt",
+    [0x13] = "Pause", [0x14] = "Caps Lock", [0x20] = "Space", [0x21] = "Page Up", [0x22] = "Page Down", [0x23] = "End",
+    [0x24] = "Home", [0x25] = "Left arrow", [0x26] = "Up arrow", [0x27] = "Right arrow", [0x28] = "Down arrow",
+    [0x2D] = "Insert", [0x2E] = "Delete", [0xBA] = ";", [0xBB] = "=", [0xBC] = ",", [0xBD] = "-", [0xBE] = ".",
+    [0xBF] = "/", [0xC0] = "`", [0xDB] = "[", [0xDC] = "\\", [0xDD] = "]", [0xDE] = "'",
+}
+local function key_name(vk)
+    if KEY_NAMES[vk] then return KEY_NAMES[vk] end
+    if (vk >= 0x30 and vk <= 0x39) or (vk >= 0x41 and vk <= 0x5A) then return string.char(vk) end
+    if vk >= 0x70 and vk <= 0x87 then return "F" .. (vk - 0x6F) end
+    if vk >= 0x60 and vk <= 0x69 then return "Num " .. (vk - 0x60) end
+    return string.format("key 0x%02X", vk)
+end
+local binding = nil -- action waiting for a new key (UI)
 local WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x100, 0x101, 0x104, 0x105
 
 local down = {}             -- vk -> true while held
@@ -221,6 +244,14 @@ end
 -- Callbacks
 -- ---------------------------------------------------------------------------------------------
 nier.on_input(function(msg, wparam)
+    if (msg == WM_KEYDOWN or msg == WM_SYSKEYDOWN) and binding then
+        if wparam ~= 0x1B and wparam ~= 0x2D then -- Esc cancels; Insert opens the framework menu
+            KEYS[binding] = wparam
+            save()
+        end
+        binding = nil
+        return
+    end
     if msg == WM_KEYDOWN or msg == WM_SYSKEYDOWN then
         if wparam == KEYS.toggle and not down[wparam] then
             toggle_requested = true
@@ -318,7 +349,7 @@ nier.on_draw_ui(function()
     if not imgui.collapsing_header("Pod Pilot") then
         return
     end
-    imgui.text("G = pilot on/off | W/A/S/D move | Space up | Ctrl down | attack = Pod fire | heavy = Pod program")
+    imgui.text("Attack = Pod fire | heavy attack = Pod program (the game's own bindings)")
     imgui.text("Status: " .. status .. (following and " (character following)" or ""))
     if last_error then
         imgui.text_colored("Last error: " .. last_error, 1.0, 0.5, 0.3, 1.0)
@@ -346,6 +377,20 @@ nier.on_draw_ui(function()
     if changed then settings.attack_range = v end
     changed, v = imgui.slider_float("Attack interval (s)", settings.attack_interval, 0.15, 1.0)
     if changed then settings.attack_interval = v end
+    imgui.separator()
+    imgui.text("Keys (click, then press the new key; Esc cancels; saved at once):")
+    for _, a in ipairs(ACTIONS) do
+        local label = binding == a.id and "press a key..." or key_name(KEYS[a.id])
+        if imgui.button(label .. "##key_" .. a.id) then binding = a.id end
+        imgui.same_line()
+        imgui.text(a.label)
+    end
+    if imgui.button("Reset keys") then
+        for _, a in ipairs(ACTIONS) do KEYS[a.id] = a.default end
+        binding = nil
+        save()
+    end
+    imgui.separator()
     if target then
         imgui.text("Target: " .. tostring(target:get_class()) .. " hp " .. tostring(target:get_health_field()))
     end
