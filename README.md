@@ -2,6 +2,9 @@
 
 Fly the Pod freely while your character follows it on her own. Requires **NierFramework**.
 
+## Mod page
+https://www.nexusmods.com/nierautomata/mods/860
+
 ## Install
 
 Copy the `nierframework` folder of this mod into the game folder (next to `NieRAutomata.exe`), on top of an
